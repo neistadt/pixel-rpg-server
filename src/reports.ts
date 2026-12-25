@@ -1,32 +1,46 @@
+import { createHash } from "node:crypto";
 import type { GitHub } from "./github.ts";
 import { type Player, underLimit } from "./players.ts";
 import type { Store } from "./store.ts";
+
+/** Something that goes along with a report: the screen, the recording, the game's state... */
+interface File {
+  name: string;
+  data: Uint8Array<ArrayBuffer>;
+}
 
 /** A bug report as the game writes it (`BugReport` in the pixel-rpg repository). */
 export interface Report {
   /** Made up by the game, the same whenever it tries again, so that nothing is filed twice. */
   id: string;
   title: string;
+  /** Has a line FILES where the picture and the links go. */
   body: string;
-  /** The recording as text, in parts GitHub takes as comments. */
-  comments: string[];
+  files: File[];
 }
 
 export const TITLE_PREFIX = "[Bug] ";
 export const LABEL = "in-game bug";
 export const A_DAY = 30;
-/** A whole request, in characters: a report with its recording is about 270 thousand. */
-export const LONGEST = 1_500_000;
-const MOST_PARTS = 12;
+const FILES = "<!-- files -->";
+/** A whole request, in characters: a report with its files is about 400 thousand. Netlify takes 6 million. */
+export const LONGEST = 4_000_000;
+const MOST_FILES = 8;
+const NAME = /^[a-z0-9_-]{1,40}\.(webp|run|json|txt)$/;
+/** Nothing that a browser would run. */
+const TYPES: Record<string, string> = {
+  webp: "image/webp", run: "application/octet-stream", json: "text/plain; charset=utf-8", txt: "text/plain; charset=utf-8",
+};
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 /** Longer than the server may take for one report: after that somebody else can go on with it. */
 const BUSY_FOR = 70_000;
-const PART = /^<!-- pixel-rpg recording (\d+)\/(\d+) -->\n<details><summary>Recording, part \d+ of \d+<\/summary>\n\n```\n[A-Za-z0-9+/=]{1,60000}\n```\n\n<\/details>$/;
+/** Build 1405 still sent the recording as the text of comments for GitHub. */
+const PART = /^<!-- pixel-rpg recording (\d+)\/(\d+) -->\n<details><summary>Recording, part \d+ of \d+<\/summary>\n\n```\n([A-Za-z0-9+/=]{1,60000})\n```\n\n<\/details>$/;
+const IN_COMMENTS = /The last \d+ seconds and the world around the hero are in the comments below[^\n]*/;
 
 /** How far a report came. */
 interface Progress {
   number: number;
-  commented: number;
-  done: boolean;
   busyUntil: number;
 }
 
@@ -36,57 +50,91 @@ const no = (status: number, error: string): Answer => ({ status, body: { error }
 /** The report in a request's JSON, or what is wrong with it. */
 export function readReport(data: any): Report | string {
   if (typeof data !== "object" || data === null) return "Not a report";
-  const { id, title, body, comments } = data;
+  const { id, title } = data;
+  let { body, files } = data;
   if (typeof id !== "string" || !/^[A-Za-z0-9-]{8,64}$/.test(id)) return "Bad id";
   if (typeof title !== "string" || !title.startsWith(TITLE_PREFIX) || title.length > 220 || /[\r\n]/.test(title)) return "Bad title";
   if (typeof body !== "string" || body.length > 60_000) return "Bad text";
-  if (!Array.isArray(comments) || comments.length > MOST_PARTS) return "Bad recording";
-  for (const [i, part] of comments.entries()) {
-    const found = typeof part === "string" ? PART.exec(part) : null;
-    if (!found || Number(found[1]) !== i + 1 || Number(found[2]) !== comments.length) return "Bad recording";
+  if (Array.isArray(data.comments)) {
+    const parts = data.comments.map((part: unknown) => (typeof part === "string" ? PART.exec(part) : null));
+    if (parts.some((p: RegExpExecArray | null, i: number) => !p || Number(p[1]) !== i + 1 || Number(p[2]) !== parts.length)) return "Bad recording";
+    files = parts.length > 0 ? { "bug.run": parts.map((p: RegExpExecArray) => p[3]).join("") } : {};
+    body = body.replace(IN_COMMENTS, FILES);
   }
-  return { id, title, body, comments };
+  if (typeof files !== "object" || files === null || Object.keys(files).length > MOST_FILES) return "Bad files";
+  const read: File[] = [];
+  for (const [name, text] of Object.entries(files)) {
+    if (!NAME.test(name) || typeof text !== "string" || !BASE64.test(text)) return "Bad files";
+    const bytes = Buffer.from(text, "base64");
+    if (name.endsWith(".webp") && (bytes.toString("latin1", 0, 4) !== "RIFF" || bytes.toString("latin1", 8, 12) !== "WEBP")) return "Bad picture";
+    read.push({ name, data: new Uint8Array(bytes) });
+  }
+  return { id, title, body, files: read };
+}
+
+/** The folder of a report's files: the same when it is sent again, and it says nothing about who sent it. */
+const folderOf = (player: Player, report: Report): string => createHash("sha256").update(`${player.id}/${report.id}`).digest("hex").slice(0, 32);
+
+/** A file of a report, for whoever has its link: the issues are public too. It never changes, so Netlify's cache keeps it and hardly
+ * ever has to ask here again. */
+export async function showFile(path: string, store: Store): Promise<Response> {
+  // Addresses that somebody just tries out never get to the store.
+  const [, folder = "", name = ""] = /^\/reports\/([0-9a-f]{32})\/([^/]+)$/.exec(path) ?? [];
+  const data = NAME.test(name) ? await store.get(`files/${folder}/${name}`, { type: "arrayBuffer" }) : null;
+  if (!data) return new Response("Nothing here", { status: 404, headers: { "Cache-Control": "no-store" } });
+  return new Response(data, {
+    headers: {
+      "Content-Type": TYPES[name.slice(name.lastIndexOf(".") + 1)]!,
+      "Cache-Control": "public, max-age=31536000, immutable",
+      "Netlify-CDN-Cache-Control": "public, durable, max-age=31536000, immutable",
+      // Whatever is put behind a question mark is the same file.
+      "Netlify-Vary": "query=none",
+      // Nor does a release change it.
+      "Netlify-Cache-ID": "report-files",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "X-Content-Type-Options": "nosniff",
+      "X-Robots-Tag": "noindex",
+    },
+  });
+}
+
+/** The issue's text with the picture and the links to the files in it. */
+function withFiles(body: string, files: File[], link: (name: string) => string): string {
+  const show = files.filter((f) => f.name.endsWith(".webp")).map((f) => `<img src="${link(f.name)}" height="500" alt="${f.name}">`);
+  const list = files.map((f) => `[${f.name}](${link(f.name)}) (${Math.ceil(f.data.length / 1000)} KB)`);
+  const text = [...show, ...(list.length > 0 ? [`Files: ${list.join(", ")}`] : [])].join("\n\n");
+  return body.includes(FILES) ? body.replace(FILES, () => text) : text === "" ? body : `${body}\n\n${text}`;
 }
 
 /** Nobody on GitHub gets a notification because a player typed their name. */
 const quiet = (text: string): string => text.replaceAll("@", "@\u200b");
 
-/** Files the report, or what is left of it. */
-export async function fileReport(report: Report, player: Player, store: Store, github: GitHub, pause = 1000): Promise<Answer> {
+/** Keeps the report's files and files the report on GitHub, unless that was done before. `origin`: the server's own address. */
+export async function fileReport(report: Report, player: Player, store: Store, github: GitHub, origin: string): Promise<Answer> {
   const at = `reports/${player.id}/${report.id}`;
   const found = await store.getWithMetadata(at, { type: "json" });
-  let progress: Progress = found?.data ?? { number: 0, commented: 0, done: false, busyUntil: 0 };
-  if (progress.done) return { status: 200, body: { number: progress.number } };
+  const progress: Progress = found?.data ?? { number: 0, busyUntil: 0 };
+  if (progress.number > 0) return { status: 200, body: { number: progress.number } };
   if (progress.busyUntil > Date.now()) return no(409, "This report is being sent already");
   if (!found && !(await underLimit(store, player, "reports", A_DAY))) return no(429, `No more than ${A_DAY} reports a day`);
-  progress = { ...progress, busyUntil: Date.now() + BUSY_FOR };
-  const claimed = await store.setJSON(at, progress, found?.etag ? { onlyIfMatch: found.etag } : { onlyIfNew: true });
+  const claimed = await store.setJSON(at, { number: 0, busyUntil: Date.now() + BUSY_FOR } satisfies Progress, found?.etag ? { onlyIfMatch: found.etag } : { onlyIfNew: true });
   if (!claimed.modified) return no(409, "This report is being sent already");
 
-  const keep = (): Promise<unknown> => store.setJSON(at, progress);
+  let number = 0;
   try {
-    if (progress.number === 0) {
-      const body = `${quiet(report.body)}\n\nReported by **${quiet(player.name)}**, through the server.`;
-      const answer = await github("issues", { title: quiet(report.title), body, labels: [LABEL] });
-      if (answer.status !== 201) return refused(answer.status);
-      progress.number = Number(answer.data.number);
-      await keep();
-    }
-    while (progress.commented < report.comments.length) {
-      await new Promise((go) => setTimeout(go, pause));
-      const answer = await github(`issues/${progress.number}/comments`, { body: report.comments[progress.commented] });
-      if (answer.status !== 201) return refused(answer.status);
-      progress.commented++;
-      await keep();
-    }
-    progress.done = true;
-    return { status: 201, body: { number: progress.number } };
+    const folder = folderOf(player, report);
+    await Promise.all(report.files.map((f) => store.set(`files/${folder}/${f.name}`, f.data.buffer)));
+    const text = withFiles(quiet(report.body), report.files, (name) => `${origin}/reports/${folder}/${name}`);
+    const body = `${text}\n\nReported by **${quiet(player.name)}**, through the server.`;
+    const answer = await github("issues", { title: quiet(report.title), body, labels: [LABEL] });
+    if (answer.status !== 201) return refused(answer.status);
+    number = Number(answer.data.number);
+    return { status: 201, body: { number } };
   } catch (error) {
-    console.error("GitHub could not be reached", error);
-    return no(502, "GitHub could not be reached");
+    console.error("The report could not be filed", error);
+    return no(502, "The report could not be filed");
   } finally {
-    progress.busyUntil = 0;
-    await keep();
+    await store.setJSON(at, { number, busyUntil: 0 } satisfies Progress);
   }
 }
 
