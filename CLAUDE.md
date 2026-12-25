@@ -8,7 +8,9 @@
 - `npm run check` and `npm test` before every push.
 - Rules go in `src/` as plain functions that get what they need handed to them, so that tests need no network and no
   Netlify. `netlify/functions/` stays thin.
-- Everything needs a key. Check what comes in strictly, log no keys, and give every new kind of upload a limit per key.
+- Everything needs a pass. Check what comes in strictly, log no passes, and give every new kind of upload a limit per player.
+- Visitors must not cost David anything: `/` stays a plain file, and nothing reads the store for somebody who isn't signed in
+  (David, Dec 25). The first tests in `test/app.test.ts` keep it so.
 - The GitHub token may only write issues. A feature that needs more is David's decision, as are cost and security.
 - Prefer simple solutions, and no dependency without need.
 - Change `LICENSE.md` only when David asks for it.

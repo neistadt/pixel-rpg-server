@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { admin, game } from "../src/app.ts";
+import { game, web } from "../src/app.ts";
 import type { GitHub } from "../src/github.ts";
+import { challenge, type Provider, Signer, type Who } from "../src/login.ts";
+import { ADMIN, addPass, code, fingerprint, playerOf, UNUSED } from "../src/players.ts";
 import { A_DAY } from "../src/reports.ts";
 import type { Store } from "../src/store.ts";
-
-const ADMIN = "a-long-enough-admin-key";
 
 function memory(): Store & { all: Map<string, { data: string; etag: string }> } {
   const all = new Map<string, { data: string; etag: string }>();
@@ -40,46 +41,184 @@ const part = (i: number, many: number): string =>
   `<!-- pixel-rpg recording ${i}/${many} -->\n<details><summary>Recording, part ${i} of ${many}</summary>\n\n\`\`\`\nQUJD\n\`\`\`\n\n</details>`;
 const report = (id = "report-0001", more = {}) => ({ id, title: "[Bug] Stuck", body: "Help @someone", comments: [part(1, 2), part(2, 2)], ...more });
 
-async function newPlayer(store: Store, name = "Ann"): Promise<{ key: string; id: string }> {
-  const answer = await admin(call("POST", "/api/admin/keys", ADMIN, { name }), store, ADMIN);
-  assert.equal(answer.status, 201);
-  const { key, player } = (await answer.json()) as any;
-  return { key, id: player.id };
+let passes = 0;
+const newPass = (): string => "prpg_" + String(++passes).replace(/[0189]/g, (c) => "abcd"["0189".indexOf(c)]!).padStart(32, "z");
+
+async function newPlayer(store: Store, name = "Ann", state = "approved"): Promise<{ key: string; id: string }> {
+  const key = newPass(), id = `github-${name.length * 1000 + name.charCodeAt(0)}`;
+  await addPass(store, { id, name }, fingerprint(key));
+  if (state !== "waiting") await store.setJSON(`players/${id}`, { id, name, state, made: "2026-12-25T00:00:00.000Z" });
+  return { key, id };
 }
 
-test("only a key that was made and not revoked opens the server", async () => {
-  const store = memory();
-  const { github, asked } = pretend();
-  const { key, id } = await newPlayer(store);
-  assert.match(key, /^prpg_[a-z2-7]{32}$/);
-  const me = await game(call("GET", "/api/me", key), store, github);
-  assert.deepEqual(await me.json(), { name: "Ann" });
-  for (const bad of ["", "x", key.slice(0, -1) + (key.endsWith("a") ? "b" : "a"), ADMIN, "prpg_../../keys"]) {
-    assert.equal((await game(call("POST", "/api/bug-reports", bad, report()), store, github)).status, 401);
+/** Fails the test when anything is asked of it. */
+const untouchable = new Proxy({}, { get: (_, what) => assert.fail(`The store was asked: ${String(what)}`) }) as Store;
+const SIGNER = new Signer("a secret for the tests");
+const HERE = "https://server.test";
+
+/** A browser at the server, with GitHub played by `who`. */
+function browser(store: Store, who: Who | null, signer = SIGNER) {
+  const cookies = new Map<string, string>();
+  let sent = "";
+  const provider: Provider = {
+    page: (back, state, mark) => ((sent = mark), `https://github.test/?${new URLSearchParams({ back, state })}`),
+    who: async (given, back, verifier) => (given === "good" && back === `${HERE}/login/github` && challenge(verifier) === sent ? who : null),
+  };
+  const visit = async (path: string, init: RequestInit = {}): Promise<Response> => {
+    const headers = { Cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join("; ") };
+    const answer = await web(new Request(HERE + path, { ...init, headers }), store, provider, signer);
+    for (const line of answer.headers.getSetCookie()) {
+      assert.match(line, /^__Host-.*; Path=\/; .*Secure; HttpOnly; SameSite=(Lax|Strict)$/);
+      const [, name, value] = /^([^=]+)=([^;]*)/.exec(line)!;
+      if (value === "") cookies.delete(name!);
+      else cookies.set(name!, value!);
+    }
+    return answer;
+  };
+  const signIn = async (print?: string): Promise<Response> => {
+    const away = await visit(print === undefined ? "/login" : `/login?game=${print}`);
+    const state = new URL(away.headers.get("location")!).searchParams.get("state")!;
+    return visit(`/login/github?code=good&state=${state}`);
+  };
+  const post = (path: string, body: string): Promise<Response> => visit(path, { method: "POST", body });
+  return { cookies, visit, signIn, post };
+}
+
+const noteIn = async (answer: Response): Promise<string> => /name="note" value="([^"]+)"/.exec(await answer.text())![1]!;
+const DAVID = { id: ADMIN, name: "David" };
+const ANN = { id: "github-7", name: "Ann" };
+
+test("just looking around never touches the store", async () => {
+  const { github } = pretend();
+  for (const bad of ["", "x", "prpg_short", "prpg_../../players"]) {
+    assert.equal((await game(call("POST", "/api/bug-reports", bad, report()), untouchable, github)).status, 401);
   }
-  assert.equal((await admin(call("DELETE", "/api/admin/keys", ADMIN, { id }), store, ADMIN)).status, 200);
-  assert.equal((await game(call("POST", "/api/bug-reports", key, report()), store, github)).status, 401);
-  assert.equal(asked.length, 0);
+  for (const who of [null, ANN, DAVID]) {
+    // All of signing in up to the last button.
+    await browser(untouchable, who).signIn();
+    await browser(untouchable, who).signIn(fingerprint(newPass()));
+  }
+  const b = browser(untouchable, ANN);
+  for (const path of ["/", "/login?game=x", "/login/github", "/login/github?code=good&state=", "/wp-admin"]) assert.ok((await b.visit(path)).status >= 400);
+  for (const path of ["/login/allow", "/api/admin/players"]) assert.ok((await b.post(path, "note=x.y")).status >= 400);
+  assert.equal((await b.visit("/api/admin/players")).status, 401);
 });
 
-test("a key is stored nowhere, only its hash", async () => {
+test("the first page is a plain file that asks the server nothing", () => {
+  const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  for (const file of readdirSync(new URL("../netlify/functions", import.meta.url))) {
+    const paths = /path: \[(.*)\]/.exec(read(`netlify/functions/${file}`))![1]!.split(", ").map((p) => JSON.parse(p) as string);
+    for (const path of paths) assert.match(path, /^\/(api|login)(\/[a-z-]+)*$/);
+  }
+  // The only call on opening it is behind the mark that signing in leaves.
+  assert.match(read("public/page.js"), /if \(location\.hash === "#players"\) \{[^}]*await show\(\);\n\}\n$/);
+});
+
+test("signing in from the game: wait, be approved, be blocked", async () => {
+  const store = memory();
+  const { github, asked } = pretend();
+  const pass = newPass(), print = fingerprint(pass);
+  const send = async (id: string): Promise<number> => (await game(call("POST", "/api/bug-reports", pass, report(id)), store, github, 0)).status;
+  const me = async (): Promise<any> => (await game(call("GET", "/api/me", pass), store, github)).json();
+  const ann = browser(store, ANN);
+  const question = await ann.signIn(print);
+  assert.ok((await question.clone().text()).includes(`Does your game show ${code(print)}?`));
+  assert.equal(await send("report-0001"), 401);
+  const note = await noteIn(question);
+  for (let i = 0; i < 2; i++) assert.equal((await ann.post("/login/allow", `note=${note}`)).status, 200);
+  assert.deepEqual(await me(), { name: "Ann", state: "waiting" });
+  assert.equal(await send("report-0001"), 403);
+
+  const david = browser(store, DAVID);
+  assert.equal((await david.signIn()).headers.get("location"), "/#players");
+  const act = async (id: string, what: string): Promise<number> => (await david.post("/api/admin/players", JSON.stringify({ id, do: what }))).status;
+  const list = (await (await david.visit("/api/admin/players")).json()) as any;
+  assert.deepEqual(list.players.map((p: any) => [p.name, p.state, p.admin]), [["Ann", "waiting", false]]);
+  assert.equal(await act(ANN.id, "approve"), 200);
+  assert.equal(await send("report-0001"), 201);
+  assert.equal(await act(ANN.id, "block"), 200);
+  assert.equal(await send("report-0002"), 403);
+  assert.equal((await ann.post("/login/allow", `note=${note}`)).status, 403);
+  assert.equal(asked.filter(([path]) => path === "issues").length, 1);
+  for (const [id, what, status] of [["github-8", "approve", 404], [ADMIN, "block", 400], [ANN.id, "toString", 400], ["../passes/x", "block", 400]] as const) {
+    assert.equal(await act(id, what), status);
+  }
+});
+
+test("signing out all phones ends the passes there are, not new ones", async () => {
+  const store = memory();
+  const { github } = pretend();
+  const { key, id } = await newPlayer(store);
+  const status = async (pass: string): Promise<number> => (await game(call("GET", "/api/me", pass), store, github)).status;
+  assert.equal(await status(key), 200);
+  await new Promise((go) => setTimeout(go, 5));
+  const david = browser(store, DAVID);
+  await david.signIn();
+  assert.equal((await david.post("/api/admin/players", JSON.stringify({ id, do: "sign out" }))).status, 200);
+  assert.equal(await status(key), 401);
+  await new Promise((go) => setTimeout(go, 5));
+  const again = newPass();
+  await addPass(store, { id, name: "Ann" }, fingerprint(again));
+  assert.equal(await status(again), 200);
+});
+
+test("a pass runs out when nobody uses it", async () => {
   const store = memory();
   const { key } = await newPlayer(store);
+  const after = (days: number): Date => new Date(Date.now() + days * 24 * 3600 * 1000);
+  assert.ok(await playerOf(store, key, after(UNUSED - 1)));
+  // From that use on it has as long again.
+  assert.ok(await playerOf(store, key, after(2 * UNUSED - 2)));
+  assert.equal(await playerOf(store, key, after(3 * UNUSED)), null);
+});
+
+test("only David gets to the players, however somebody tries", async () => {
+  const store = memory();
+  const { id } = await newPlayer(store, "Eve", "waiting");
+  const eve = browser(store, { id, name: "David" });
+  assert.equal((await eve.signIn()).status, 403);
+  // A note signed for signing the game in, one signed by somebody else, one that ran out, one that was changed.
+  const good = SIGNER.sign("admin", { id: ADMIN }, 60);
+  const fakes = [
+    "", "x", SIGNER.sign("game", { id: ADMIN }, 60), new Signer("other").sign("admin", { id: ADMIN }, 60), SIGNER.sign("admin", { id: ADMIN }, -1),
+    SIGNER.sign("admin", { id }, 60), "x" + good, good + "x",
+  ];
+  for (const fake of fakes) {
+    eve.cookies.set("__Host-admin", fake);
+    assert.equal((await eve.visit("/api/admin/players")).status, 401);
+    assert.equal((await eve.post("/api/admin/players", JSON.stringify({ id, do: "approve" }))).status, 401);
+  }
+  eve.cookies.set("__Host-admin", good);
+  assert.equal((await eve.visit("/api/admin/players")).status, 200);
+});
+
+test("a sign-in only ends in the browser where it began", async () => {
+  const store = memory();
+  const one = browser(store, DAVID), other = browser(store, DAVID);
+  const state = new URL((await one.visit("/login")).headers.get("location")!).searchParams.get("state");
+  assert.equal((await other.visit(`/login/github?code=good&state=${state}`)).status, 400);
+  await other.visit("/login");
+  assert.equal((await other.visit(`/login/github?code=good&state=${state}`)).status, 400);
+  assert.equal((await one.visit(`/login/github?code=bad&state=${state}`)).status, 400);
+  // Used up by the first try.
+  assert.equal((await one.visit(`/login/github?code=good&state=${state}`)).status, 400);
+});
+
+test("a pass can't move to somebody else, and is stored nowhere", async () => {
+  const store = memory();
+  const { key } = await newPlayer(store);
+  assert.equal(await addPass(store, { id: "github-9", name: "Eve" }, fingerprint(key)), null);
   assert.ok(![...store.all].flat().some((kept) => JSON.stringify(kept).includes(key.slice(5))));
 });
 
-test("only the admin key makes, lists and revokes keys", async () => {
-  const store = memory();
-  const { key, id } = await newPlayer(store);
-  for (const bad of ["", key, ADMIN + "x"]) {
-    for (const [method, body] of [["GET"], ["POST", { name: "Eve" }], ["DELETE", { id }]] as [string, unknown?][]) {
-      assert.equal((await admin(call(method, "/api/admin/keys", bad, body), store, ADMIN)).status, 401);
-    }
-  }
-  // Not set up in Netlify: nobody gets in, whatever they send.
-  assert.equal((await admin(call("GET", "/api/admin/keys", ""), store, "")).status, 503);
-  const list = (await (await admin(call("GET", "/api/admin/keys", ADMIN), store, ADMIN)).json()) as any;
-  assert.deepEqual(list.players.map((p: any) => p.name), ["Ann"]);
+test("the letters are the ones the game shows", () => {
+  // The game's test (test_bug_report.gd) has the same ones.
+  assert.equal(code(fingerprint("prpg_abcdefghijklmnopqrstuvwxyz234567")), "3V6Y");
+});
+
+test("names are shown as text", async () => {
+  const answer = await browser(memory(), { id: "github-9", name: "<script>x</script>" }).signIn(fingerprint(newPass()));
+  assert.ok(!(await answer.text()).includes("<script"));
 });
 
 test("a report becomes an issue with its recording, and notifies nobody", async () => {
@@ -117,7 +256,7 @@ test("the same report twice at once is filed once", async () => {
   assert.equal(asked.filter(([path]) => path === "issues").length, 1);
 });
 
-test("a key has a limit a day, others go on", async () => {
+test("a player has a limit a day, others go on", async () => {
   const store = memory();
   const { github } = pretend();
   const { key } = await newPlayer(store);
@@ -134,7 +273,7 @@ test("anything that isn't a report from the game is turned down", async () => {
   const { github, asked } = pretend();
   const { key } = await newPlayer(store);
   const bad = [
-    null, "x", report("short"), report("../../keys/x"), report(undefined, { title: "Buy this" }), report(undefined, { body: "x".repeat(60_001) }),
+    null, "x", report("short"), report("../../players/x"), report(undefined, { title: "Buy this" }), report(undefined, { body: "x".repeat(60_001) }),
     report(undefined, { comments: ["Buy this"] }), report(undefined, { comments: [part(1, 2)] }), report(undefined, { comments: [part(1, 1) + "\nBuy this"] }),
     report(undefined, { body: "x".repeat(1_600_000) }),
   ];

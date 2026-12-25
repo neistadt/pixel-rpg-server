@@ -1,5 +1,5 @@
 import type { GitHub } from "./github.ts";
-import { type Player, underLimit } from "./keys.ts";
+import { type Player, underLimit } from "./players.ts";
 import type { Store } from "./store.ts";
 
 /** A bug report as the game writes it (`BugReport` in the pixel-rpg repository). */

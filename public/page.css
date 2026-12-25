@@ -1,0 +1,18 @@
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #1c1c2b; color: #f4f4f4; font: 18px/1.5 system-ui, sans-serif; }
+main { max-width: 32rem; margin: auto; padding: 1.5rem 1rem 3rem; }
+h1 { color: #ffcd75; font-size: 1.6rem; line-height: 1.25; margin: 0 0 1.5rem; }
+button, .button { display: flex; align-items: center; justify-content: center; min-height: 3.2rem; padding: 0 1rem; border: 2px solid #333c57;
+  border-radius: .5rem; background: #333c57; color: inherit; font: inherit; text-decoration: none; cursor: pointer; }
+form button, .button { width: 100%; margin-top: 1.5rem; }
+form button, .button, .main { background: #ffcd75; border-color: #ffcd75; color: #1c1c2b; font-weight: 600; }
+:focus-visible { outline: 3px solid #73eff7; outline-offset: 2px; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { padding: 1rem 0; border-top: 1px solid #333c57; overflow-wrap: anywhere; }
+li small { display: block; color: #94b0c2; }
+.buttons { display: flex; gap: .75rem; margin-top: .6rem; }
+.buttons button { flex: 1; }
+.blocked > div:first-child { color: #94b0c2; }
+#says { min-height: 1.5rem; color: #ffcd75; }
+[hidden] { display: none !important; }
