@@ -16,8 +16,8 @@ can also block somebody or sign their phones out. That page opens for his GitHub
 A player gets 30 reports a day, one address 30 requests a minute. Players are kept by their number at GitHub, so another way to sign in
 (a `Provider` in `src/login.ts`) can lead to the same player later.
 
-The front page is a plain file, and nothing reads the store before the last step of signing in or without a pass or the admin's
-cookie. A test keeps it so: visitors and scrapers must not use up the plan.
+The front page is a plain file, and nothing reads the store before the last step of signing in or without a pass, the admin's
+cookie or the link to a report's file. A test keeps it so: visitors and scrapers must not use up the plan.
 
 | | lasts |
 |---|---|
@@ -33,9 +33,12 @@ All with `Authorization: Bearer <pass>`. Errors are `{"error": "..."}`: 401 if t
 | | |
 |---|---|
 | `GET /api/me` | `{"name", "state"}`: is this phone signed in? |
-| `POST /api/bug-reports` | `{"id", "title", "body", "comments"}` gives `{"number"}` of the issue. Send it again with the same `id` until it does: only what is missing is filed. |
+| `POST /api/bug-reports` | `{"id", "title", "body", "files": {"<name>": "<base64>"}}` gives `{"number"}` of the issue. Send it again with the same `id` until it does: it is filed once. |
 
-`pixel-rpg` tidies the issues up from there (its `docs/bug-reports.md`), so this one only needs a key that may write issues.
+The files (`.webp`, `.run`, `.json`, `.txt`, at most 8 and 4 million characters in all) stay here, and the issue shows the pictures and links the
+rest, where the text has the line `<!-- files -->`. Whoever has a link (`/reports/...`) can read the file, like the issue itself.
+Addresses that somebody just tries out never get to the store, and Netlify's cache answers almost all real ones.
+Build 1405 of the game still sends `comments` instead of `files`; that can go once nobody has it.
 
 ## Setting it up
 
@@ -54,7 +57,7 @@ The project has to be public in Netlify (Visitor access), or the game can't reac
 ## Working on it
 
 `npm ci`, `npm run check` (types), `npm test`. The rules are in `src/` and know nothing of Netlify; `netlify/functions/` only plugs them in. Netlify
-Blobs (the store "server") holds the players, their passes, today's counts and how far each report came.
+Blobs (the store "server") holds the players, their passes, today's counts, how far each report came and the reports' files.
 
 ## License
 

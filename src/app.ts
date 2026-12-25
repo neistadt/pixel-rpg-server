@@ -2,7 +2,7 @@ import type { GitHub } from "./github.ts";
 import { challenge, cookie, type Provider, random, same, setCookie, type Signer } from "./login.ts";
 import { page } from "./page.ts";
 import { addPass, ADMIN, allPlayers, bearer, change, code, isFingerprint, playerOf } from "./players.ts";
-import { fileReport, LONGEST, readReport } from "./reports.ts";
+import { fileReport, LONGEST, readReport, showFile } from "./reports.ts";
 import type { Store } from "./store.ts";
 
 const json = (status: number, body: unknown): Response => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -18,17 +18,19 @@ async function read(request: Request, longest: number): Promise<any> {
   }
 }
 
-/** For the game, with a phone's pass: GET /api/me, POST /api/bug-reports. */
-export async function game(request: Request, store: Store, github: GitHub, pause?: number): Promise<Response> {
+/** For the game, with a phone's pass: GET /api/me, POST /api/bug-reports. For everybody: GET /reports/... */
+export async function game(request: Request, store: Store, github: GitHub): Promise<Response> {
+  const { origin, pathname } = new URL(request.url);
+  if (request.method === "GET" && pathname.startsWith("/reports/")) return showFile(pathname, store);
   const player = await playerOf(store, bearer(request));
   if (!player) return wrong(401, "Not signed in");
-  const what = `${request.method} ${new URL(request.url).pathname}`;
+  const what = `${request.method} ${pathname}`;
   if (what === "GET /api/me") return json(200, { name: player.name, state: player.state });
   if (player.state !== "approved") return json(403, { error: "Not approved", state: player.state });
   if (what === "POST /api/bug-reports") {
     const report = readReport(await read(request, LONGEST));
     if (typeof report === "string") return wrong(400, report);
-    const answer = await fileReport(report, player, store, github, pause);
+    const answer = await fileReport(report, player, store, github, origin);
     return json(answer.status, answer.body);
   }
   return wrong(404, "Nothing here");

@@ -8,11 +8,13 @@ import { ADMIN, addPass, code, fingerprint, playerOf, UNUSED } from "../src/play
 import { A_DAY } from "../src/reports.ts";
 import type { Store } from "../src/store.ts";
 
-function memory(): Store & { all: Map<string, { data: string; etag: string }> } {
+function memory(): Store & { all: Map<string, { data: string; etag: string }>; files: Map<string, ArrayBuffer> } {
   const all = new Map<string, { data: string; etag: string }>();
+  const files = new Map<string, ArrayBuffer>();
   let count = 0;
   return {
     all,
+    files,
     getWithMetadata: async (key) => {
       const found = all.get(key);
       return found ? { data: JSON.parse(found.data), etag: found.etag } : null;
@@ -25,6 +27,8 @@ function memory(): Store & { all: Map<string, { data: string; etag: string }> } 
       all.set(key, { data: JSON.stringify(data), etag });
       return { modified: true, etag };
     },
+    get: async (key) => files.get(key) ?? null,
+    set: async (key, data) => files.set(key, data),
     list: async ({ prefix }) => ({ blobs: [...all.keys()].filter((key) => key.startsWith(prefix)).map((key) => ({ key })) }),
   };
 }
@@ -37,9 +41,10 @@ function pretend(codes: number[] = []): { asked: [string, any][]; github: GitHub
 
 const call = (method: string, path: string, key: string, body?: unknown): Request =>
   new Request(`https://server.test${path}`, { method, headers: { Authorization: `Bearer ${key}` }, body: body === undefined ? undefined : JSON.stringify(body) });
-const part = (i: number, many: number): string =>
-  `<!-- pixel-rpg recording ${i}/${many} -->\n<details><summary>Recording, part ${i} of ${many}</summary>\n\n\`\`\`\nQUJD\n\`\`\`\n\n</details>`;
-const report = (id = "report-0001", more = {}) => ({ id, title: "[Bug] Stuck", body: "Help @someone", comments: [part(1, 2), part(2, 2)], ...more });
+const base64 = (text: string): string => Buffer.from(text, "latin1").toString("base64");
+const PICTURE = "RIFF\x04\0\0\0WEBPpicture";
+const FILES = { "bug.run": base64("recording"), "screen.webp": base64(PICTURE), "state.json": base64("{}") };
+const report = (id = "report-0001", more = {}) => ({ id, title: "[Bug] Stuck", body: "Help @someone\n\n<!-- files -->\n\nFacts", files: FILES, ...more });
 
 let passes = 0;
 const newPass = (): string => "prpg_" + String(++passes).replace(/[0189]/g, (c) => "abcd"["0189".indexOf(c)]!).padStart(32, "z");
@@ -108,7 +113,12 @@ test("the first page is a plain file that asks the server nothing", () => {
   const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
   for (const file of readdirSync(new URL("../netlify/functions", import.meta.url))) {
     const paths = /path: \[(.*)\]/.exec(read(`netlify/functions/${file}`))![1]!.split(", ").map((p) => JSON.parse(p) as string);
-    for (const path of paths) assert.match(path, /^\/(api|login)(\/[a-z-]+)*$/);
+    // What scrapers try first (David, Dec 25): none of our code runs for these.
+    for (const guess of ["/", "/index", "/index.html", "/index.php", "/admin", "/admin/", "/admin/login", "/administrator", "/wp-admin", "/wp-login.php", "/user", "/api",
+      "/api/users", "/api/admin", "/.env", "/config", "/dashboard", "/signin", "/reports"]) {
+      assert.ok(!paths.some((path) => (path.endsWith("/*") ? guess.startsWith(path.slice(0, -1)) : guess === path)), guess);
+    }
+    for (const path of paths) assert.match(path, /^\/(api|login|reports)(\/[a-z-]+)*(\/\*)?$/);
   }
   // The only call on opening it is behind the mark that signing in leaves.
   assert.match(read("public/page.js"), /if \(location\.hash === "#players"\) \{[^}]*await show\(\);\n\}\n$/);
@@ -118,7 +128,7 @@ test("signing in from the game: wait, be approved, be blocked", async () => {
   const store = memory();
   const { github, asked } = pretend();
   const pass = newPass(), print = fingerprint(pass);
-  const send = async (id: string): Promise<number> => (await game(call("POST", "/api/bug-reports", pass, report(id)), store, github, 0)).status;
+  const send = async (id: string): Promise<number> => (await game(call("POST", "/api/bug-reports", pass, report(id)), store, github)).status;
   const me = async (): Promise<any> => (await game(call("GET", "/api/me", pass), store, github)).json();
   const ann = browser(store, ANN);
   const question = await ann.signIn(print);
@@ -221,37 +231,64 @@ test("names are shown as text", async () => {
   assert.ok(!(await answer.text()).includes("<script"));
 });
 
-test("a report becomes an issue with its recording, and notifies nobody", async () => {
+test("a report becomes one issue with its picture and files, and notifies nobody", async () => {
+  const store = memory();
+  const { github, asked } = pretend();
+  const { key, id } = await newPlayer(store);
+  const answer = await game(call("POST", "/api/bug-reports", key, report()), store, github);
+  assert.equal(answer.status, 201);
+  assert.deepEqual(await answer.json(), { number: 7 });
+  assert.deepEqual(asked.map(([path]) => path), ["issues"]);
+  const { labels, body } = asked[0]![1] as { labels: string[]; body: string };
+  assert.deepEqual(labels, ["in-game bug"]);
+  assert.ok(body.includes("**Ann**") && !body.includes("@someone") && !body.includes("<!-- files") && !body.includes(id));
+  assert.match(body, /\n<img src="https:\/\/server\.test\/reports\/[0-9a-f-]+\/screen\.webp"[^\n]*\n\nFiles: .*\n\nFacts/);
+  const links = [...body.matchAll(/\]\((https:[^)]+)\)/g)].map((m) => m[1]!);
+  assert.equal(links.length, 3);
+  for (const link of links) {
+    // Anybody may look, like at the issue.
+    const file = await game(new Request(link), store, github);
+    assert.equal(await file.text(), Buffer.from(FILES[link.split("/").at(-1) as keyof typeof FILES], "base64").toString("latin1"));
+    assert.match(file.headers.get("content-type")!, /^(image\/webp|application\/octet-stream|text\/plain; charset=utf-8)$/);
+    assert.match(file.headers.get("netlify-cdn-cache-control")!, /durable/);
+  }
+  // Addresses that somebody just tries never get to the store.
+  const good = new URL(links[0]!).pathname;
+  for (const path of [good.replace(/s\/./, "s/x"), good.replace(/[^/]+$/, "page.html"), "/reports/", "/reports/index.html", "/reports/admin/x.txt", good + "/z"]) {
+    assert.equal((await game(new Request(HERE + path), untouchable, github)).status, 404);
+  }
+  assert.equal((await game(new Request(HERE + good.replace(/[^/]+$/, "other.txt")), store, github)).status, 404);
+});
+
+test("trying again files it once", async () => {
+  const store = memory();
+  const { github, asked } = pretend([500]);
+  const { key } = await newPlayer(store);
+  const send = async (): Promise<number> => (await game(call("POST", "/api/bug-reports", key, report()), store, github)).status;
+  assert.deepEqual([await send(), await send(), await send()], [502, 201, 200]);
+  assert.equal(asked.length, 2);
+  assert.equal(asked[0]![1].body, asked[1]![1].body);
+});
+
+test("the recording that build 1405 still puts in comments becomes a file", async () => {
   const store = memory();
   const { github, asked } = pretend();
   const { key } = await newPlayer(store);
-  const answer = await game(call("POST", "/api/bug-reports", key, report()), store, github, 0);
-  assert.equal(answer.status, 201);
-  assert.deepEqual(await answer.json(), { number: 7 });
-  assert.deepEqual(asked.map(([path]) => path), ["issues", "issues/7/comments", "issues/7/comments"]);
-  assert.deepEqual(asked[0]![1].labels, ["in-game bug"]);
-  assert.ok(asked[0]![1].body.includes("**Ann**") && !asked[0]![1].body.includes("@someone"));
-  assert.equal(asked[2]![1].body, part(2, 2));
-});
-
-test("trying again sends only what is missing", async () => {
-  const store = memory();
-  const { github, asked } = pretend([201, 201, 500]);
-  const { key } = await newPlayer(store);
-  const send = async (): Promise<number> => (await game(call("POST", "/api/bug-reports", key, report()), store, github, 0)).status;
-  assert.equal(await send(), 502);
-  asked.length = 0;
-  assert.equal(await send(), 201);
-  assert.deepEqual(asked, [["issues/7/comments", { body: part(2, 2) }]]);
-  assert.equal(await send(), 200);
-  assert.equal(asked.length, 1);
+  const part = (i: number, text: string): string =>
+    `<!-- pixel-rpg recording ${i}/2 -->\n<details><summary>Recording, part ${i} of 2</summary>\n\n\`\`\`\n${text}\n\`\`\`\n\n</details>`;
+  const old = { ...report(), files: undefined, body: "Help\n\nThe last 32 seconds and the world around the hero are in the comments below (2). `x` gets them." };
+  const send = async (comments: string[]): Promise<number> => (await game(call("POST", "/api/bug-reports", key, { ...old, comments }), store, github)).status;
+  assert.equal(await send([part(1, "UklG")]), 400);
+  assert.equal(await send([part(1, "UklG"), part(2, "RgAA")]), 201);
+  assert.deepEqual([...store.files.values()].map((f) => Buffer.from(f).toString("latin1")), ["RIFF\0\0"]);
+  assert.ok(asked[0]![1].body.includes("bug.run") && !asked[0]![1].body.includes("comments below"));
 });
 
 test("the same report twice at once is filed once", async () => {
   const store = memory();
   const { github, asked } = pretend();
   const { key } = await newPlayer(store);
-  const both = await Promise.all([1, 2].map(() => game(call("POST", "/api/bug-reports", key, report()), store, github, 5)));
+  const both = await Promise.all([1, 2].map(() => game(call("POST", "/api/bug-reports", key, report()), store, github)));
   assert.deepEqual(both.map((a) => a.status).sort(), [201, 409]);
   assert.equal(asked.filter(([path]) => path === "issues").length, 1);
 });
@@ -262,7 +299,7 @@ test("a player has a limit a day, others go on", async () => {
   const { key } = await newPlayer(store);
   const other = await newPlayer(store, "Ben");
   const send = async (who: string, i: number): Promise<number> =>
-    (await game(call("POST", "/api/bug-reports", who, report(`report-${1000 + i}`, { comments: [] })), store, github, 0)).status;
+    (await game(call("POST", "/api/bug-reports", who, report(`report-${1000 + i}`, { files: {} })), store, github)).status;
   for (let i = 0; i < A_DAY; i++) assert.equal(await send(key, i), 201);
   assert.equal(await send(key, A_DAY), 429);
   assert.equal(await send(other.key, 0), 201);
@@ -274,8 +311,9 @@ test("anything that isn't a report from the game is turned down", async () => {
   const { key } = await newPlayer(store);
   const bad = [
     null, "x", report("short"), report("../../players/x"), report(undefined, { title: "Buy this" }), report(undefined, { body: "x".repeat(60_001) }),
-    report(undefined, { comments: ["Buy this"] }), report(undefined, { comments: [part(1, 2)] }), report(undefined, { comments: [part(1, 1) + "\nBuy this"] }),
-    report(undefined, { body: "x".repeat(1_600_000) }),
+    report(undefined, { files: null }), report(undefined, { files: { "page.html": "QUJD" } }), report(undefined, { files: { "../x.txt": "QUJD" } }),
+    report(undefined, { files: { "x.txt": "not base64" } }), report(undefined, { files: { "screen.webp": "QUJD" } }), report(undefined, { comments: ["Buy this"] }),
+    report(undefined, { files: Object.fromEntries([..."abcdefghi"].map((c) => [`${c}.txt`, "QUJD"])) }), report(undefined, { body: "x".repeat(4_100_000) }),
   ];
   for (const data of bad) assert.equal((await game(call("POST", "/api/bug-reports", key, data), store, github)).status, 400);
   assert.equal((await game(call("GET", "/api/else", key), store, github)).status, 404);
