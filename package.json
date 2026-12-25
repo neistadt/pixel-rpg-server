@@ -1,0 +1,12 @@
+{
+  "name": "pixel-rpg-server",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "check": "tsc",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": { "@netlify/blobs": "^11.1.15" },
+  "devDependencies": { "@netlify/functions": "^7.1.1", "@types/node": "^22.0.0", "typescript": "^7.1.2" }
+}

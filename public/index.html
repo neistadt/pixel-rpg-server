@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixel RPG keys</title>
+<link rel="stylesheet" href="/keys.css">
+<main>
+  <h1>Pixel RPG keys</h1>
+  <form id="enter">
+    <label for="admin">Admin key</label>
+    <input id="admin" type="password" autocomplete="current-password" required>
+    <button>Open</button>
+  </form>
+  <section id="inside" hidden>
+    <form id="make">
+      <label for="name">Who is the new key for?</label>
+      <input id="name" maxlength="40" autocomplete="off" required>
+      <button>Make a key</button>
+    </form>
+    <div id="made" hidden>
+      <p>The key for <b id="who"></b>. It is shown only now:</p>
+      <output id="key"></output>
+      <button id="copy" type="button">Copy</button>
+    </div>
+    <h2>Players</h2>
+    <ul id="players"></ul>
+  </section>
+  <p id="says" role="status"></p>
+</main>
+<script src="/keys.js" type="module"></script>
+</html>
