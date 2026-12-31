@@ -1,34 +1,35 @@
 import { createHash } from "node:crypto";
-import type { GitHub } from "./github.ts";
+import { keep, type Kind } from "./inbox.ts";
 import { type Player, underLimit } from "./players.ts";
 import type { Store } from "./store.ts";
 
 /** Something that goes along with a report: the screen, the recording, the game's state... */
-interface File {
+export interface File {
   name: string;
   data: Uint8Array<ArrayBuffer>;
 }
 
-/** A bug report as the game writes it (`BugReport` in the pixel-rpg repository). */
+/** A bug report or an idea as the game writes it (`BugReport` in the pixel-rpg repository). */
 export interface Report {
   /** Made up by the game, the same whenever it tries again, so that nothing is filed twice. */
   id: string;
+  kind: Kind;
+  /** Without its prefix. */
   title: string;
   /** Has a line FILES where the picture and the links go. */
   body: string;
   files: File[];
 }
 
-export const TITLE_PREFIX = "[Bug] ";
-export const LABEL = "in-game bug";
+export const PREFIXES: Record<Kind, string> = { bug: "[Bug] ", idea: "[Idea] " };
 export const A_DAY = 30;
-const FILES = "<!-- files -->";
+export const FILES = "<!-- files -->";
 /** A whole request, in characters: a report with its files is about 400 thousand. Netlify takes 6 million. */
 export const LONGEST = 4_000_000;
 const MOST_FILES = 8;
-const NAME = /^[a-z0-9_-]{1,40}\.(webp|run|json|txt)$/;
+export const NAME = /^[a-z0-9_-]{1,40}\.(webp|run|json|txt)$/;
 /** Nothing that a browser would run. */
-const TYPES: Record<string, string> = {
+export const TYPES: Record<string, string> = {
   webp: "image/webp", run: "application/octet-stream", json: "text/plain; charset=utf-8", txt: "text/plain; charset=utf-8",
 };
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -53,7 +54,9 @@ export function readReport(data: any): Report | string {
   const { id, title } = data;
   let { body, files } = data;
   if (typeof id !== "string" || !/^[A-Za-z0-9-]{8,64}$/.test(id)) return "Bad id";
-  if (typeof title !== "string" || !title.startsWith(TITLE_PREFIX) || title.length > 220 || /[\r\n]/.test(title)) return "Bad title";
+  if (typeof title !== "string" || title.length > 220 || /[\r\n]/.test(title)) return "Bad title";
+  const kind = (Object.keys(PREFIXES) as Kind[]).find((k) => title.startsWith(PREFIXES[k]));
+  if (!kind) return "Bad title";
   if (typeof body !== "string" || body.length > 60_000) return "Bad text";
   if (Array.isArray(data.comments)) {
     const parts = data.comments.map((part: unknown) => (typeof part === "string" ? PART.exec(part) : null));
@@ -69,13 +72,13 @@ export function readReport(data: any): Report | string {
     if (name.endsWith(".webp") && (bytes.toString("latin1", 0, 4) !== "RIFF" || bytes.toString("latin1", 8, 12) !== "WEBP")) return "Bad picture";
     read.push({ name, data: new Uint8Array(bytes) });
   }
-  return { id, title, body, files: read };
+  return { id, kind, title: title.slice(PREFIXES[kind].length), body, files: read };
 }
 
 /** The folder of a report's files: the same when it is sent again, and it says nothing about who sent it. */
 const folderOf = (player: Player, report: Report): string => createHash("sha256").update(`${player.id}/${report.id}`).digest("hex").slice(0, 32);
 
-/** A file of a report, for whoever has its link: the issues are public too. It never changes, so Netlify's cache keeps it and hardly
+/** A file of a published report, for whoever has its link: the issues are public too. It never changes, so Netlify's cache keeps it and hardly
  * ever has to ask here again. */
 export async function showFile(path: string, store: Store): Promise<Response> {
   // Addresses that somebody just tries out never get to the store.
@@ -98,19 +101,8 @@ export async function showFile(path: string, store: Store): Promise<Response> {
   });
 }
 
-/** The issue's text with the picture and the links to the files in it. */
-function withFiles(body: string, files: File[], link: (name: string) => string): string {
-  const show = files.filter((f) => f.name.endsWith(".webp")).map((f) => `<img src="${link(f.name)}" height="500" alt="${f.name}">`);
-  const list = files.map((f) => `[${f.name}](${link(f.name)}) (${Math.ceil(f.data.length / 1000)} KB)`);
-  const text = [...show, ...(list.length > 0 ? [`Files: ${list.join(", ")}`] : [])].join("\n\n");
-  return body.includes(FILES) ? body.replace(FILES, () => text) : text === "" ? body : `${body}\n\n${text}`;
-}
-
-/** Nobody on GitHub gets a notification because a player typed their name. */
-const quiet = (text: string): string => text.replaceAll("@", "@\u200b");
-
-/** Keeps the report's files and files the report on GitHub, unless that was done before. `origin`: the server's own address. */
-export async function fileReport(report: Report, player: Player, store: Store, github: GitHub, origin: string): Promise<Answer> {
+/** Keeps the report and its files, unless that was done before. Nothing leaves this server until David publishes it (publish.ts). */
+export async function fileReport(report: Report, player: Player, store: Store): Promise<Answer> {
   const at = `reports/${player.id}/${report.id}`;
   const found = await store.getWithMetadata(at, { type: "json" });
   const progress: Progress = found?.data ?? { number: 0, busyUntil: 0 };
@@ -122,23 +114,12 @@ export async function fileReport(report: Report, player: Player, store: Store, g
 
   let number = 0;
   try {
-    const folder = folderOf(player, report);
-    await Promise.all(report.files.map((f) => store.set(`files/${folder}/${f.name}`, f.data.buffer)));
-    const text = withFiles(quiet(report.body), report.files, (name) => `${origin}/reports/${folder}/${name}`);
-    const body = `${text}\n\nReported by **${quiet(player.name)}**, through the server.`;
-    const answer = await github("issues", { title: quiet(report.title), body, labels: [LABEL] });
-    if (answer.status !== 201) return refused(answer.status);
-    number = Number(answer.data.number);
+    number = await keep(store, report, player, folderOf(player, report));
     return { status: 201, body: { number } };
   } catch (error) {
-    console.error("The report could not be filed", error);
-    return no(502, "The report could not be filed");
+    console.error("The report could not be kept", error);
+    return no(502, "The report could not be kept");
   } finally {
     await store.setJSON(at, { number, busyUntil: 0 } satisfies Progress);
   }
-}
-
-function refused(status: number): Answer {
-  console.error(`GitHub answered ${status}`);
-  return no(502, `GitHub answered ${status}`);
 }
