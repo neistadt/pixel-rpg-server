@@ -18,7 +18,7 @@ export function page(status: number, title: string, lines: string[], more: { lin
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pixel RPG</title>
+<title>Faethorne</title>
 <link rel="stylesheet" href="/page.css">
 <main><h1>${safe(title)}</h1>${lines.map((line) => `<p>${safe(line)}</p>`).join("")}${links
     .map(([to, text]) => `<a class="button" href="${safe(to)}" rel="nofollow">${safe(text)}</a>`)
