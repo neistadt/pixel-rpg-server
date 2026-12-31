@@ -8,15 +8,18 @@ It lives at https://faethorne.indigosquall.com. Its old address, `pixel-rpg-serv
 
 ## Players
 
-A player signs in from the game (TUNE, Settings) with Google or GitHub and waits until David approves them on the site's front page, where he
+A player signs in from the game (Settings; in older builds TUNE, Settings) with Google or GitHub and waits until David approves them on the site's front page, where he
 also says what they are called. Somebody without an account that can sign in gets a code from him instead: he types their name there, they
-type the code. There he can also block somebody or sign their phones out. That page opens for his GitHub account only (`ADMIN` in `src/players.ts`).
+type the code. There he can also block somebody, sign their phones out or give them the dev tools. That page opens for his GitHub account only (`ADMIN` in `src/players.ts`).
 
 1. The phone makes up its pass (`prpg_...`) and opens `/login?game=<the pass's SHA-256>`. The pass itself stays on the phone.
 2. Google or GitHub says who it is. GitHub is asked for no permissions, Google for the name but not the address; only a number and the name are kept.
    A code (`src/invites.ts`) is good for one phone and a week. Half of it can only be worked out by the server, so guesses never get to the store.
 3. The page asks whether the game shows the same four letters, so that nobody approves somebody else's link.
 4. From then on the pass lets that phone in. The server keeps only its hash.
+
+The game shows its dev tools (TUNE, GEAR, LOG...) only to David and to whom he gives them (`tools` below). It never asks for that on its own: it
+remembers what it was told when its player signed in and with every report. So taking them away counts from the next report on.
 
 A player gets 30 reports a day, one address 30 requests a minute. Players are kept by their number at Google or
 GitHub (a `Provider` in `src/login.ts`), or one we made up if they came with a code.
@@ -58,8 +61,8 @@ All with `Authorization: Bearer <pass>`. Errors are `{"error": "..."}`: 401 if t
 
 | | |
 |---|---|
-| `GET /api/me` | `{"name", "state"}`: is this phone signed in? |
-| `POST /api/bug-reports` | `{"id", "title", "body", "files": {"<name>": "<base64>"}}` gives `{"number"}`, the report's. The title begins with `[Bug]` or `[Idea]`. Send it again with the same `id` until it does: it is kept once. |
+| `GET /api/me` | `{"name", "state", "tools"}`: is this phone signed in, and does it get the dev tools? |
+| `POST /api/bug-reports` | `{"id", "title", "body", "files": {"<name>": "<base64>"}}` gives `{"number", "tools"}`, the report's number and whether the player has the dev tools (401 and 403 mean no). The title begins with `[Bug]` or `[Idea]`. Send it again with the same `id` until it does: it is kept once. |
 
 The files (`.webp`, `.run`, `.json`, `.txt`, at most 8 and 4 million characters in all) stay here. The text has the line `<!-- files -->` where they belong. A published issue shows the picture
 and links the rest: whoever has such a link (`/reports/...`) can read the file, like the issue itself.

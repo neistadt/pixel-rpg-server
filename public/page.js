@@ -211,13 +211,13 @@ async function showPlayers() {
   $("key-buttons").replaceChildren(button(got.key ? "Make a new one" : "Make a key", "Claude", act("make"), { sure: got.key !== null }), ...(got.key ? [button("End it", "Claude", act("end"), { sure: true })] : []));
 }
 
-const showCode = (name, code) => $("says").replaceChildren(`The code for ${name}, for one phone and a week. In the game: TUNE, Settings, sign in.`, make("span", code, { className: "code" }));
+const showCode = (name, code) => $("says").replaceChildren(`The code for ${name}, for one phone and a week. In the game: Settings, sign in.`, make("span", code, { className: "code" }));
 
 function playerLine(player) {
   const from = PLACES[player.id.split("-")[0]] ?? "";
   const state = { waiting: "Waiting for you", approved: "Approved", blocked: "Blocked" }[player.state];
   const account = player.account !== player.name ? ` as ${player.account}` : "";
-  const line = make("li", make("div", [player.name, make("small", `${state}, with ${from}${account}, first here ${new Date(player.made).toLocaleDateString()}`)]), { className: player.state });
+  const line = make("li", make("div", [player.name, make("small", `${state}${player.tools ? ", has the dev tools" : ""}, with ${from}${account}, first here ${new Date(player.made).toLocaleDateString()}`)]), { className: player.state });
   const act = (what, name) => async () => {
     const got = await ask("/api/admin/players", { id: player.id, do: what, name: name?.() });
     if (!got) return;
@@ -233,6 +233,8 @@ function playerLine(player) {
     else buttons.append(button("Rename", player.name, act("rename", () => name.value)));
   }
   if (player.id.startsWith("invite-") && player.state === "approved") buttons.append(button("New code", player.name, act("code")));
+  // Their game learns it with their next report, or when they sign in again.
+  if (player.state === "approved" && !player.admin) buttons.append(player.tools ? button("Take dev tools away", player.name, act("no tools")) : button("Give dev tools", player.name, act("tools"), { sure: true }));
   if (player.state !== "waiting") buttons.append(button("Sign out phones", player.name, act("sign out"), { sure: true }));
   if (player.state !== "blocked" && !player.admin) buttons.append(button("Block", player.name, act("block"), { sure: true }));
   line.append(buttons);
