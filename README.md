@@ -1,6 +1,6 @@
-# Pixel RPG server
+# Faethorne server
 
-The small server behind [Pixel RPG](https://github.com/neistadt/pixel-rpg), on Netlify. It takes bug reports and ideas from the game. They stay
+The small server behind [Faethorne](https://github.com/neistadt/pixel-rpg), on Netlify. It takes bug reports and ideas from the game. They stay
 here, for him alone, until he publishes one as an issue there. It is released on its own: merging to `main` puts it live, whatever the game does.
 
 ## Players
