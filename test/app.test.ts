@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { game, web } from "../src/app.ts";
+import { game, HOME, web } from "../src/app.ts";
 import type { GitHub } from "../src/github.ts";
 import { eraseOld, IN_BIN } from "../src/inbox.ts";
 import { challenge, googleLogin, type Provider, Signer, type Who, whoInToken } from "../src/login.ts";
@@ -72,7 +72,7 @@ const reading = (store: Store, key: string, path: string, method = "GET"): Promi
 /** Fails the test when anything is asked of it. */
 const untouchable = new Proxy({}, { get: (_, what) => assert.fail(`The store was asked: ${String(what)}`) }) as Store;
 const SIGNER = new Signer("a secret for the tests");
-const HERE = "https://server.test";
+const HERE = HOME;
 
 /** A browser at the server, with GitHub and Google played by `who`. */
 function browser(store: Store, who: Who | null, signer = SIGNER, where: "github" | "google" = "github", github = pretend().github) {
@@ -243,6 +243,17 @@ test("a pass can't move to somebody else, and is stored nowhere", async () => {
 test("the letters are the ones the game shows", () => {
   // The game's test (test_bug_report.gd) has the same ones.
   assert.equal(code(fingerprint("prpg_abcdefghijklmnopqrstuvwxyz234567")), "3V6Y");
+});
+
+test("signing in under an old address goes on at the new one", async () => {
+  const print = fingerprint(newPass());
+  for (const query of ["", `?game=${print}`, `?game=${print}&with=google`]) {
+    const answer = await web(new Request(`https://pixel-rpg-server.netlify.app/login${query}`), untouchable, {} as any, SIGNER, pretend().github);
+    assert.deepEqual([answer.status, answer.headers.get("location"), answer.headers.get("set-cookie")], [303, `${HOME}/login${query}`, null]);
+  }
+  // Nothing in the address decides where to.
+  const odd = await web(new Request("https://pixel-rpg-server.netlify.app//evil.test/login"), untouchable, {} as any, SIGNER, pretend().github);
+  assert.equal(odd.status, 404);
 });
 
 test("names are shown as text", async () => {
