@@ -41,6 +41,10 @@ export async function game(request: Request, store: Store): Promise<Response> {
   return wrong(404, "Nothing here");
 }
 
+/** The one address that people use (David, Dec 31). Under the others the game still sends its reports, but signing in goes on here:
+ * GitHub and Google come back to this one only, and the cookies belong to it. */
+export const HOME = "https://faethorne.indigosquall.com";
+
 const LOGIN = "__Host-login";
 const ADMITTED = "__Host-admin";
 const TEN_MINUTES = 600;
@@ -75,13 +79,14 @@ export async function web(request: Request, store: Store, providers: Providers, 
   return wrong(404, "Nothing here");
 }
 
-const back = (url: URL, where: string): string => `${url.origin}/login/${where}`;
+const back = (where: string): string => `${HOME}/login/${where}`;
 const go = (to: string, ...cookies: string[]): Response =>
   new Response(null, { status: 303, headers: [["Location", to], ["Cache-Control", "no-store"], ...cookies.map((c): [string, string] => ["Set-Cookie", c])] });
 const brokenLink = (cookie?: string): Response => page(400, "That link is broken", ["Go back to the game and start again."], { cookie });
 
 /** ?game=<fingerprint of the phone's pass> from the game, which then asks how (&with=). Nothing from the admin's page: that is GitHub. */
 function start(url: URL, providers: Providers): Response {
+  if (url.origin !== HOME) return go(HOME + url.pathname + url.search);
   const print = url.searchParams.get("game");
   if (print !== null && !isFingerprint(print)) return brokenLink();
   const where = print === null ? "github" : url.searchParams.get("with");
@@ -94,7 +99,7 @@ function start(url: URL, providers: Providers): Response {
   const provider = where === "github" || where === "google" ? providers[where] : undefined;
   if (!provider) return brokenLink();
   const state = random(), verifier = random();
-  return go(provider.page(back(url, where!), state, challenge(verifier)), setCookie(LOGIN, [where, state, verifier, print ?? ""].join("."), TEN_MINUTES, "Lax"));
+  return go(provider.page(back(where!), state, challenge(verifier)), setCookie(LOGIN, [where, state, verifier, print ?? ""].join("."), TEN_MINUTES, "Lax"));
 }
 
 async function comeBack(request: Request, url: URL, where: keyof Providers, providers: Providers, signer: Signer): Promise<Response> {
@@ -103,7 +108,7 @@ async function comeBack(request: Request, url: URL, where: keyof Providers, prov
   const given = url.searchParams.get("code");
   // The browser that comes back has to be the one that left, and from where it went.
   const isOurs = given && began === where && state !== "" && same(state, url.searchParams.get("state") ?? "");
-  const who = isOurs ? await providers[where]?.who(given, back(url, where), verifier) : null;
+  const who = isOurs ? await providers[where]?.who(given, back(where), verifier) : null;
   if (!who) return page(400, "Signing in didn't work", ["Go back and start again."], { cookie: over });
   if (print === "") {
     if (who.id !== ADMIN) return page(403, "This page isn't for you", ["To send bug reports, sign in from the game: TUNE, Settings."], { cookie: over });
@@ -190,7 +195,7 @@ async function claudesKey(request: Request, store: Store, signer: Signer): Promi
 /** For the admin and for Claude's key. GET /api/reports, /api/reports/<number>, /api/reports/<number>/<file>. POST /api/reports/<number>
  * {do: "state", state, build}, {do: "comment", text}, {do: "publish", title, words, picture, details} {do: "delete"},
  * {do: "restore"} or {do: "erase"}: publishing and erasing are for the admin alone. Who did what is in the report's history. */
-async function reports(request: Request, { origin, pathname: path }: URL, store: Store, signer: Signer, github: GitHub): Promise<Response> {
+async function reports(request: Request, { pathname: path }: URL, store: Store, signer: Signer, github: GitHub): Promise<Response> {
   const admin = isAdmin(request, signer);
   if (!admin && !(await isClaude(store, request))) return wrong(401, "Sign in again");
   const by = admin ? "David" : "Claude";
@@ -202,7 +207,7 @@ async function reports(request: Request, { origin, pathname: path }: URL, store:
     if (!admin && (what === "publish" || what === "erase")) return wrong(403, "Only David can do that, on the page");
     if (what === "publish") {
       const choice = readChoice(data);
-      const answer = choice ? await publish(store, github, number, choice, origin) : { status: 400, body: { error: "It needs a title" } };
+      const answer = choice ? await publish(store, github, number, choice, HOME) : { status: 400, body: { error: "It needs a title" } };
       return json(answer.status, answer.body);
     }
     if (what === "erase") return (await erase(store, number)) ? json(200, {}) : wrong(404, "Delete it first");

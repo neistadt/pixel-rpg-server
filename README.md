@@ -3,6 +3,9 @@
 The small server behind [Faethorne](https://github.com/neistadt/pixel-rpg), on Netlify. It takes bug reports and ideas from the game. They stay
 here, for him alone, until he publishes one as an issue there. It is released on its own: merging to `main` puts it live, whatever the game does.
 
+It lives at https://faethorne.indigosquall.com. Its old address, `pixel-rpg-server.netlify.app`, has to keep working: games up to build
+1434 send their reports there.
+
 ## Players
 
 A player signs in from the game (TUNE, Settings) with Google or GitHub and waits until David approves them on the site's front page, where he
@@ -65,13 +68,13 @@ Build 1405 of the game still sends `comments` instead of `files`; that can go on
 
 ## Setting it up
 
-On GitHub, Settings, Developer settings, OAuth Apps, make one with the callback URL `https://pixel-rpg-server.netlify.app/login/github`.
+On GitHub, Settings, Developer settings, OAuth Apps, make one with the callback URL `https://faethorne.indigosquall.com/login/github`.
 Then in Netlify, Project configuration, Environment variables:
 
 - `GITHUB_LOGIN_ID` and `GITHUB_LOGIN_SECRET`: that app's client ID and a client secret. A new secret also signs the admin out.
 - `GITHUB_ISSUES_TOKEN`: a fine-grained GitHub token for `pixel-rpg` only, with the permission Issues, read and write. No other.
 - `GOOGLE_LOGIN_ID` and `GOOGLE_LOGIN_SECRET`: optional; without them the page doesn't offer Google. In the Google Cloud console, Google Auth
-  Platform, make a client of the type "Web application" with the redirect URI `https://pixel-rpg-server.netlify.app/login/google`, and publish
+  Platform, make a client of the type "Web application" with the redirect URI `https://faethorne.indigosquall.com/login/google`, and publish
   the app ("In production"). It asks for the name only, which needs no review by Google.
 - `GITHUB_REPO`: optional, to file the issues somewhere else.
 

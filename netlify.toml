@@ -5,6 +5,13 @@
 [build.environment]
   NODE_VERSION = "22"
 
+# The page has one address to bookmark. Everything else still answers at the old one, for games up to build 1434.
+[[redirects]]
+  from = "https://pixel-rpg-server.netlify.app/"
+  to = "https://faethorne.indigosquall.com/"
+  status = 302
+  force = true
+
 [functions]
   directory = "netlify/functions"
   node_bundler = "esbuild"
