@@ -2,13 +2,42 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pixel RPG players</title>
+<title>Pixel RPG reports</title>
 <link rel="stylesheet" href="/page.css">
 <main>
-  <h1>Pixel RPG players</h1>
+  <h1>Pixel RPG</h1>
   <a id="enter" class="button" href="/login" rel="nofollow">Sign in with GitHub</a>
-  <ul id="players"></ul>
+  <nav id="tabs" class="buttons" hidden>
+    <button id="reports-tab">Reports</button>
+    <button id="players-tab">Players</button>
+  </nav>
   <p id="says" role="status"></p>
+  <section id="reports" hidden>
+    <div class="buttons">
+      <select id="by" aria-label="Who sent it"></select>
+      <select id="state" aria-label="State">
+        <option value="">All states</option>
+        <option value="new">New</option>
+        <option value="approved">Approved</option>
+        <option value="declined">Declined</option>
+        <option value="done">Done</option>
+        <option value="issue">On GitHub</option>
+      </select>
+    </div>
+    <ul id="lines"></ul>
+  </section>
+  <section id="players" hidden>
+    <ul id="people"></ul>
+    <form id="add">
+      <h2>Add a player</h2>
+      <p>For somebody without a Google or GitHub account that can sign in. You get a code for them to type in.</p>
+      <input id="name" aria-label="Their name" placeholder="Their name" maxlength="40" autocomplete="off" required>
+      <button>Make a code</button>
+    </form>
+    <h2>Claude's key</h2>
+    <p id="key"></p>
+    <div id="key-buttons" class="buttons"></div>
+  </section>
 </main>
 <script src="/page.js" type="module"></script>
 </html>

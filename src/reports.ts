@@ -1,34 +1,39 @@
 import { createHash } from "node:crypto";
 import type { GitHub } from "./github.ts";
-import { type Player, underLimit } from "./players.ts";
+import { keep, type Kind, note } from "./inbox.ts";
+import { isPrivate, nameOf, type Player, underLimit } from "./players.ts";
 import type { Store } from "./store.ts";
 
 /** Something that goes along with a report: the screen, the recording, the game's state... */
-interface File {
+export interface File {
   name: string;
   data: Uint8Array<ArrayBuffer>;
 }
 
-/** A bug report as the game writes it (`BugReport` in the pixel-rpg repository). */
+/** A bug report or an idea as the game writes it (`BugReport` in the pixel-rpg repository). */
 export interface Report {
   /** Made up by the game, the same whenever it tries again, so that nothing is filed twice. */
   id: string;
+  kind: Kind;
+  /** Without its prefix. */
   title: string;
   /** Has a line FILES where the picture and the links go. */
   body: string;
   files: File[];
 }
 
-export const TITLE_PREFIX = "[Bug] ";
-export const LABEL = "in-game bug";
+const PREFIXES: Record<Kind, string> = { bug: "[Bug] ", idea: "[Idea] " };
+const LABELS: Record<Kind, string> = { bug: "in-game bug", idea: "in-game idea" };
+/** On issues, so that they say it even to who doesn't know his login. */
+const FROM_DAVID = "from David";
 export const A_DAY = 30;
 const FILES = "<!-- files -->";
 /** A whole request, in characters: a report with its files is about 400 thousand. Netlify takes 6 million. */
 export const LONGEST = 4_000_000;
 const MOST_FILES = 8;
-const NAME = /^[a-z0-9_-]{1,40}\.(webp|run|json|txt)$/;
+export const NAME = /^[a-z0-9_-]{1,40}\.(webp|run|json|txt)$/;
 /** Nothing that a browser would run. */
-const TYPES: Record<string, string> = {
+export const TYPES: Record<string, string> = {
   webp: "image/webp", run: "application/octet-stream", json: "text/plain; charset=utf-8", txt: "text/plain; charset=utf-8",
 };
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -53,7 +58,9 @@ export function readReport(data: any): Report | string {
   const { id, title } = data;
   let { body, files } = data;
   if (typeof id !== "string" || !/^[A-Za-z0-9-]{8,64}$/.test(id)) return "Bad id";
-  if (typeof title !== "string" || !title.startsWith(TITLE_PREFIX) || title.length > 220 || /[\r\n]/.test(title)) return "Bad title";
+  if (typeof title !== "string" || title.length > 220 || /[\r\n]/.test(title)) return "Bad title";
+  const kind = (Object.keys(PREFIXES) as Kind[]).find((k) => title.startsWith(PREFIXES[k]));
+  if (!kind) return "Bad title";
   if (typeof body !== "string" || body.length > 60_000) return "Bad text";
   if (Array.isArray(data.comments)) {
     const parts = data.comments.map((part: unknown) => (typeof part === "string" ? PART.exec(part) : null));
@@ -69,7 +76,7 @@ export function readReport(data: any): Report | string {
     if (name.endsWith(".webp") && (bytes.toString("latin1", 0, 4) !== "RIFF" || bytes.toString("latin1", 8, 12) !== "WEBP")) return "Bad picture";
     read.push({ name, data: new Uint8Array(bytes) });
   }
-  return { id, title, body, files: read };
+  return { id, kind, title: title.slice(PREFIXES[kind].length), body, files: read };
 }
 
 /** The folder of a report's files: the same when it is sent again, and it says nothing about who sent it. */
@@ -109,12 +116,14 @@ function withFiles(body: string, files: File[], link: (name: string) => string):
 /** Nobody on GitHub gets a notification because a player typed their name. */
 const quiet = (text: string): string => text.replaceAll("@", "@\u200b");
 
-/** Keeps the report's files and files the report on GitHub, unless that was done before. `origin`: the server's own address. */
+/** Keeps the report and its files, unless that was done before: David's as an issue on GitHub, everybody else's only here. `origin`: the
+ * server's own address. */
 export async function fileReport(report: Report, player: Player, store: Store, github: GitHub, origin: string): Promise<Answer> {
   const at = `reports/${player.id}/${report.id}`;
   const found = await store.getWithMetadata(at, { type: "json" });
   const progress: Progress = found?.data ?? { number: 0, busyUntil: 0 };
-  if (progress.number > 0) return { status: 200, body: { number: progress.number } };
+  const done = (status: number, number: number): Answer => ({ status, body: { number, private: isPrivate(player) } });
+  if (progress.number > 0) return done(200, progress.number);
   if (progress.busyUntil > Date.now()) return no(409, "This report is being sent already");
   if (!found && !(await underLimit(store, player, "reports", A_DAY))) return no(429, `No more than ${A_DAY} reports a day`);
   const claimed = await store.setJSON(at, { number: 0, busyUntil: Date.now() + BUSY_FOR } satisfies Progress, found?.etag ? { onlyIfMatch: found.etag } : { onlyIfNew: true });
@@ -123,13 +132,19 @@ export async function fileReport(report: Report, player: Player, store: Store, g
   let number = 0;
   try {
     const folder = folderOf(player, report);
+    if (isPrivate(player)) {
+      number = await keep(store, report, player, folder);
+      return done(201, number);
+    }
     await Promise.all(report.files.map((f) => store.set(`files/${folder}/${f.name}`, f.data.buffer)));
     const text = withFiles(quiet(report.body), report.files, (name) => `${origin}/reports/${folder}/${name}`);
-    const body = `${text}\n\nReported by **${quiet(player.name)}**, through the server.`;
-    const answer = await github("issues", { title: quiet(report.title), body, labels: [LABEL] });
+    const body = `${text}\n\nReported by **${quiet(nameOf(player))}**, through the server.`;
+    const answer = await github("issues", { title: quiet(PREFIXES[report.kind] + report.title), body, labels: [LABELS[report.kind], FROM_DAVID] });
     if (answer.status !== 201) return refused(answer.status);
     number = Number(answer.data.number);
-    return { status: 201, body: { number } };
+    // The page can do without this line, the report is on GitHub.
+    await note(store, report, player, folder, number).catch((error) => console.error("The issue isn't on the page", error));
+    return done(201, number);
   } catch (error) {
     console.error("The report could not be filed", error);
     return no(502, "The report could not be filed");

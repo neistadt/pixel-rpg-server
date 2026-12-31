@@ -5,5 +5,6 @@ export interface Store {
   /** Files. */
   get(key: string, options: { type: "arrayBuffer" }): Promise<ArrayBuffer | null>;
   set(key: string, data: ArrayBuffer): Promise<unknown>;
+  delete(key: string): Promise<void>;
   list(options: { prefix: string }): Promise<{ blobs: { key: string }[] }>;
 }

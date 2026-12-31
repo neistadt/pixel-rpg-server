@@ -1,14 +1,18 @@
 import { createHash } from "node:crypto";
-import type { Who } from "./login.ts";
+import { LETTERS, type Who } from "./login.ts";
 import type { Store } from "./store.ts";
 
 export type State = "waiting" | "approved" | "blocked";
 
 /** Somebody who signed in from the game. Whoever signs in with something else later can still be the same player. */
 export interface Player {
-  /** Where they signed in and their number there, like github-123: unlike names and addresses it never changes. */
+  /** Where they signed in and their number there, like github-123: unlike names and addresses it never changes. invite-123 if David
+   * added them himself ([makeInvite] in invites.ts). */
   id: string;
+  /** What they are called there. */
   name: string;
+  /** What David calls them. */
+  nickname?: string;
   state: State;
   made: string;
   /** Passes from before this don't count any more. */
@@ -29,7 +33,10 @@ export const UNUSED = 90;
 /** David on GitHub. In the code, so that nothing that is stored can make somebody else the admin. */
 export const ADMIN = "github-35015896";
 const FORM = /^prpg_[a-z2-7]{32}$/;
-const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+export const nameOf = (player: Player): string => player.nickname ?? player.name;
+/** David's reports are public issues. Everybody else's stay here, for him alone (David, Dec 27, 2026). */
+export const isPrivate = (player: Player): boolean => player.id !== ADMIN;
 
 const day = (time: Date): string => time.toISOString().slice(0, 10);
 export const fingerprint = (pass: string): string => createHash("sha256").update(pass).digest("hex");
@@ -43,7 +50,7 @@ export function bearer(request: Request): string {
   return /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
 }
 
-const playerAt = async (store: Store, id: string): Promise<{ data: Player; etag?: string } | null> =>
+export const playerAt = async (store: Store, id: string): Promise<{ data: Player; etag?: string } | null> =>
   store.getWithMetadata(`players/${id}`, { type: "json" });
 
 /** Who a pass belongs to, whatever their state. Anything that can't be a pass is turned away without asking the store. */
