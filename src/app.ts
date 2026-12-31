@@ -3,7 +3,7 @@ import { allLines, bin, changeLine, erase, eraseOld, lineOf, STATES, unbin, word
 import { addPlayer, invited, makeInvite, readInvite, spend } from "./invites.ts";
 import { challenge, cookie, type Provider, random, same, setCookie, type Signer, type Who } from "./login.ts";
 import { page } from "./page.ts";
-import { addPass, ADMIN, allPlayers, bearer, change, code, isFingerprint, nameOf, playerAt, playerOf } from "./players.ts";
+import { addPass, ADMIN, allPlayers, bearer, change, code, hasTools, isFingerprint, nameOf, playerAt, playerOf } from "./players.ts";
 import { publish, readChoice } from "./publish.ts";
 import { endKey, isClaude, keyMade, makeKey } from "./key.ts";
 import { fileReport, LONGEST, readReport, showFile, TYPES } from "./reports.ts";
@@ -30,13 +30,14 @@ export async function game(request: Request, store: Store): Promise<Response> {
   const player = await playerOf(store, bearer(request));
   if (!player) return wrong(401, "Not signed in");
   const what = `${request.method} ${pathname}`;
-  if (what === "GET /api/me") return json(200, { name: nameOf(player), state: player.state });
+  if (what === "GET /api/me") return json(200, { name: nameOf(player), state: player.state, tools: hasTools(player) });
   if (player.state !== "approved") return json(403, { error: "Not approved", state: player.state });
   if (what === "POST /api/bug-reports") {
     const report = readReport(await read(request, LONGEST));
     if (typeof report === "string") return wrong(400, report);
     const answer = await fileReport(report, player, store);
-    return json(answer.status, answer.body);
+    // So that the game never has to ask for it.
+    return json(answer.status, { ...answer.body, tools: hasTools(player) });
   }
   return wrong(404, "Nothing here");
 }
@@ -111,7 +112,7 @@ async function comeBack(request: Request, url: URL, where: keyof Providers, prov
   const who = isOurs ? await providers[where]?.who(given, back(where), verifier) : null;
   if (!who) return page(400, "Signing in didn't work", ["Go back and start again."], { cookie: over });
   if (print === "") {
-    if (who.id !== ADMIN) return page(403, "This page isn't for you", ["To send bug reports, sign in from the game: TUNE, Settings."], { cookie: over });
+    if (who.id !== ADMIN) return page(403, "This page isn't for you", ["To send bug reports, sign in from the game: Settings."], { cookie: over });
     return go("/#in", over, admitted(signer));
   }
   return isFingerprint(print) ? sameLetters(who, print, signer, { cookie: over }) : brokenLink(over);
@@ -153,12 +154,12 @@ async function allow(request: Request, store: Store, signer: Signer): Promise<Re
 const admitted = (signer: Signer): string => setCookie(ADMITTED, signer.sign("admin", { id: ADMIN }, A_MONTH), A_MONTH, "Strict");
 const isAdmin = (request: Request, signer: Signer): boolean => signer.open("admin", cookie(request, ADMITTED))?.id === ADMIN;
 
-/** GET, and POST {id, do: "approve" | "rename", name}, {id, do: "block" | "sign out" | "code"} or {do: "add", name}. */
+/** GET, and POST {id, do: "approve" | "rename", name}, {id, do: "block" | "sign out" | "code" | "tools" | "no tools"} or {do: "add", name}. */
 async function players(request: Request, store: Store, signer: Signer): Promise<Response> {
   if (!isAdmin(request, signer)) return wrong(401, "Sign in again");
   if (request.method === "GET") {
     const [all, key] = await Promise.all([allPlayers(store), keyMade(store)]);
-    return json(200, { players: all.map((p) => ({ ...p, name: nameOf(p), account: p.name, admin: p.id === ADMIN })), key });
+    return json(200, { players: all.map((p) => ({ ...p, name: nameOf(p), account: p.name, admin: p.id === ADMIN, tools: hasTools(p) })), key });
   }
   const data = await read(request, 1000);
   const name = typeof data?.name === "string" ? data.name.trim() : "";
@@ -177,7 +178,7 @@ async function players(request: Request, store: Store, signer: Signer): Promise<
   }
   if (data.do === "rename" && !isNamed) return wrong(400, "What are they called?");
   const named = isNamed ? { nickname: name } : {};
-  const to = { approve: { state: "approved", ...named }, rename: named, block: { state: "blocked" }, "sign out": { passesFrom: new Date().toISOString() } } as const;
+  const to = { approve: { state: "approved", ...named }, rename: named, block: { state: "blocked" }, "sign out": { passesFrom: new Date().toISOString() }, tools: { tools: true }, "no tools": { tools: false } } as const;
   if (!Object.hasOwn(to, data.do)) return wrong(400, "Do what?");
   return (await change(store, data.id, to[data.do as keyof typeof to])) ? json(200, {}) : wrong(404, "No such player");
 }

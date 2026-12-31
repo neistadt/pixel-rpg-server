@@ -157,7 +157,7 @@ test("signing in from the game: wait, be approved, be blocked", async () => {
   assert.equal(await send("report-0001"), 401);
   const note = await noteIn(question);
   for (let i = 0; i < 2; i++) assert.equal((await ann.post("/login/allow", `note=${note}`)).status, 200);
-  assert.deepEqual(await me(), { name: "Ann", state: "waiting" });
+  assert.deepEqual(await me(), { name: "Ann", state: "waiting", tools: false });
   assert.equal(await send("report-0001"), 403);
 
   const david = browser(store, DAVID);
@@ -173,6 +173,32 @@ test("signing in from the game: wait, be approved, be blocked", async () => {
   for (const [id, what, status] of [["github-8", "approve", 404], [ADMIN, "block", 400], [ANN.id, "toString", 400], ["../passes/x", "block", 400]] as const) {
     assert.equal(await act(id, what), status);
   }
+});
+
+test("the dev tools are for David and whom he gives them", async () => {
+  const store = memory();
+  const tools = async (key: string): Promise<unknown> => {
+    const me = await (await game(call("GET", "/api/me", key), store)).json();
+    const sent = await (await game(call("POST", "/api/bug-reports", key, report()), store)).json();
+    assert.equal(sent.tools ?? false, me.tools, "a report says the same");
+    return me.tools;
+  };
+  assert.equal(await tools(await davidsPass(store)), true);
+  const ann = await newPlayer(store);
+  assert.equal(await tools(ann.key), false);
+  const b = browser(store, DAVID);
+  await b.signIn();
+  const act = async (what: string): Promise<number> => (await b.post("/api/admin/players", JSON.stringify({ id: ann.id, do: what }))).status;
+  assert.equal(await act("tools"), 200);
+  assert.equal(await tools(ann.key), true);
+  // David's page says who has them.
+  const { players } = await (await b.visit("/api/admin/players")).json();
+  assert.deepEqual(players.map((p: any) => [p.admin, p.tools]).sort(), [[false, true], [true, true]]);
+  assert.equal(await act("no tools"), 200);
+  assert.equal(await tools(ann.key), false);
+  await act("tools");
+  await act("block");
+  assert.equal(await tools(ann.key), false);
 });
 
 test("signing out all phones ends the passes there are, not new ones", async () => {
@@ -323,7 +349,7 @@ async function withReport(codes: number[] = [], files: object = FILES) {
   const { key, id } = await newPlayer(store);
   const send = (one: object): Promise<Response> => game(call("POST", "/api/bug-reports", key, one), store);
   const body = "Help <b>me</b>\n\n<!-- files -->\n\n| | |\n|---|---|\n| Build | 1431 |";
-  assert.deepEqual(await (await send(report("report-0001", { body, files }))).json(), { number: 1 });
+  assert.deepEqual(await (await send(report("report-0001", { body, files }))).json(), { number: 1, tools: false });
   const david = browser(store, DAVID, SIGNER, "github", github);
   await david.signIn();
   const list = async (): Promise<any[]> => ((await (await david.visit("/api/reports")).json()) as any).reports;
@@ -335,10 +361,10 @@ test("a report stays here, for David alone", async () => {
   const { store, asked, key, id, send, david, list, act, body } = await withReport();
   assert.equal(asked.length, 0);
   // Sent again it is the same one, also if the server forgot how far it came.
-  assert.deepEqual(await (await send(report("report-0001", { body }))).json(), { number: 1 });
+  assert.deepEqual(await (await send(report("report-0001", { body }))).json(), { number: 1, tools: false });
   store.all.delete(`reports/${id}/report-0001`);
-  assert.deepEqual(await (await send(report("report-0001", { body }))).json(), { number: 1 });
-  assert.deepEqual(await (await send(report("report-0002", { title: "[Idea] A dragon", files: {} }))).json(), { number: 2 });
+  assert.deepEqual(await (await send(report("report-0001", { body }))).json(), { number: 1, tools: false });
+  assert.deepEqual(await (await send(report("report-0002", { title: "[Idea] A dragon", files: {} }))).json(), { number: 2, tools: false });
   await act("/api/admin/players", { id, do: "rename", name: "Annie" });
   const all = await list();
   assert.deepEqual(all.map((r) => [r.number, r.kind, r.title, r.by, r.build, r.state]), [[1, "bug", "Stuck", "Annie", 1431, "new"], [2, "idea", "A dragon", "Annie", 0, "new"]]);
@@ -442,7 +468,7 @@ test("nothing goes to GitHub until David publishes it, then only what he chose",
 test("David's own reports are private too, approved, and say that they are his when published", async () => {
   const { store, asked, list, act } = await withReport([500]);
   const key = await davidsPass(store);
-  assert.deepEqual(await (await game(call("POST", "/api/bug-reports", key, report("report-0009", { title: "[Idea] Boats", body: "Go @far\n\n<!-- files -->\n\n| | |\n|---|---|\n| Build | 1500 |" })), store)).json(), { number: 2 });
+  assert.deepEqual(await (await game(call("POST", "/api/bug-reports", key, report("report-0009", { title: "[Idea] Boats", body: "Go @far\n\n<!-- files -->\n\n| | |\n|---|---|\n| Build | 1500 |" })), store)).json(), { number: 2, tools: true });
   assert.equal(asked.length, 0);
   assert.deepEqual((await list()).map((r) => [r.number, r.by, r.admin, r.state]), [[1, "Ann", false, "new"], [2, "David", true, "approved"]]);
   // GitHub fails first; then it can be tried again.
@@ -513,7 +539,7 @@ test("a code from David lets one phone in, once", async () => {
   const second = await enter(late, given);
   assert.equal(await allow(question.clone()), 200);
   assert.equal(await allow(question), 200);
-  assert.deepEqual(await me(pass), { name: "Max", state: "approved" });
+  assert.deepEqual(await me(pass), { name: "Max", state: "approved", tools: false });
   // Used up, also for who had got to the question before.
   assert.equal(await allow(second), 409);
   assert.equal((await enter(late, given)).status, 400);
@@ -544,7 +570,7 @@ test("signing in with Google: wait, and be called what David says", async () => 
   const david = browser(store, DAVID);
   await david.signIn();
   assert.equal((await david.post("/api/admin/players", JSON.stringify({ id: "google-123", do: "approve", name: "Max" }))).status, 200);
-  assert.deepEqual(await (await game(call("GET", "/api/me", pass), store)).json(), { name: "Max", state: "approved" });
+  assert.deepEqual(await (await game(call("GET", "/api/me", pass), store)).json(), { name: "Max", state: "approved", tools: false });
   // David's page opens with GitHub only, and an answer from Google doesn't end what began at GitHub.
   const state = new URL((await david.visit("/login")).headers.get("location")!).searchParams.get("state");
   assert.equal((await david.visit(`/login/google?code=good&state=${state}`)).status, 400);

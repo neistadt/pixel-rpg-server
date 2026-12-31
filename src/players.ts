@@ -17,6 +17,8 @@ export interface Player {
   made: string;
   /** Passes from before this don't count any more. */
   passesFrom?: string;
+  /** David gave them the game's tools for testing (TUNE and the like). He has them himself anyway. */
+  tools?: boolean;
 }
 
 /** What lets one phone in. The phone makes it up; the server only ever keeps its fingerprint, as the name of this. */
@@ -35,6 +37,9 @@ export const ADMIN = "github-35015896";
 const FORM = /^prpg_[a-z2-7]{32}$/;
 
 export const nameOf = (player: Player): string => player.nickname ?? (player.id === ADMIN ? "David" : player.name);
+
+/** Does the game show this player its tools for testing? It asks when somebody signs in and learns it again with every report. */
+export const hasTools = (player: Player): boolean => player.state === "approved" && (player.id === ADMIN || player.tools === true);
 
 const day = (time: Date): string => time.toISOString().slice(0, 10);
 export const fingerprint = (pass: string): string => createHash("sha256").update(pass).digest("hex");
