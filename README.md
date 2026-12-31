@@ -1,7 +1,7 @@
 # Pixel RPG server
 
-The small server behind [Pixel RPG](https://github.com/neistadt/pixel-rpg), on Netlify. It takes bug reports and ideas from the game. David's
-become issues there; everybody else's stay here, for him alone. It is released on its own: merging to `main` puts it live, whatever the game does.
+The small server behind [Pixel RPG](https://github.com/neistadt/pixel-rpg), on Netlify. It takes bug reports and ideas from the game. They stay
+here, for him alone, until he publishes one as an issue there. It is released on its own: merging to `main` puts it live, whatever the game does.
 
 ## Players
 
@@ -24,23 +24,29 @@ cookie, Claude's key, a code or the link to a report's file. A test keeps it so:
 | | lasts |
 |---|---|
 | A sign-in that was begun, and its last question | 10 minutes each |
-| The admin's sign-in | 7 days |
+| The admin's sign-in | 30 days from the last time he opened the reports |
 | A code from David | 7 days, or until it is used |
 | A phone's pass | 90 days without use, or until its player is blocked or signed out |
 
 ## Reports
 
-The front page lists every report. David's own link to their issues on GitHub, labeled `from David`. Everybody else's have a number of ours
-and are read there: he approves, declines, finishes or deletes them (files included). No link leads to their files, and no shared cache keeps them.
+Every report is private, David's own too. The front page (the address to bookmark) lists them for him, the open ones first: `new`, `approved`, `progress`, `fixed` (in which build), `done` or
+`declined`, with comments and a history of who did what. Approved means that it is worth talking over, not that it gets built. His own begin there. No link leads to a report's files, and no shared cache keeps them.
 
-Claude reads them with a key that David makes on that page and saves as a network secret in its cloud environment. It opens the three `GET`s below and
-nothing else. Making a new one ends the old one. All need the admin's cookie or `Authorization: Bearer <key>`:
+- **Publishing** (`src/publish.ts`) makes an issue on GitHub. He sees and changes the words first and chooses whether the picture and the rest go along; only
+  those files get a public address. Who sent it isn't added. The issue doesn't follow the report's state afterwards.
+- **Deleted** reports can come back for 30 days. Then, or when he erases them, nothing is left here; what was published stays public.
+- **Claude** has a key that David makes on that page and saves as a network secret in its cloud environment. It reads reports, comments, changes states,
+  deletes and brings back. It can't publish, erase or open the players. Making a new key ends the old one.
+
+All need the admin's cookie or `Authorization: Bearer <key>`:
 
 | | |
 |---|---|
-| `GET /api/reports` | `{"reports": [{"number" or "issue", "kind": "bug" or "idea", "title", "by", "made", "build", "state", "files"}]}` |
-| `GET /api/reports/<number>` | that one with its `"body"` |
+| `GET /api/reports` | `{"reports": [{"number", "issue", "kind", "title", "by", "admin", "made", "build", "state", "fixedIn", "deleted", "files"}]}` |
+| `GET /api/reports/<number>` | that one with its `"words"`, `"details"` and `"talk"` (comments and history) |
 | `GET /api/reports/<number>/<file>` | one of its files |
+| `POST /api/reports/<number>` | `{"do": "state", "state", "build"}`, `{"do": "comment", "text"}`, `{"do": "delete"}`, `{"do": "restore"}`; only David: `{"do": "erase"}`, `{"do": "publish", "title", "words", "picture", "details"}` |
 
 ## What the game asks
 
@@ -49,11 +55,11 @@ All with `Authorization: Bearer <pass>`. Errors are `{"error": "..."}`: 401 if t
 
 | | |
 |---|---|
-| `GET /api/me` | `{"name", "state", "private"}`: is this phone signed in? `private`: only David can read its reports. |
-| `POST /api/bug-reports` | `{"id", "title", "body", "files": {"<name>": "<base64>"}}` gives `{"number", "private"}`: the issue's number, or ours if it is private. The title begins with `[Bug]` or `[Idea]`. Send it again with the same `id` until it does: it is filed once. |
+| `GET /api/me` | `{"name", "state"}`: is this phone signed in? |
+| `POST /api/bug-reports` | `{"id", "title", "body", "files": {"<name>": "<base64>"}}` gives `{"number"}`, the report's. The title begins with `[Bug]` or `[Idea]`. Send it again with the same `id` until it does: it is kept once. |
 
-The files (`.webp`, `.run`, `.json`, `.txt`, at most 8 and 4 million characters in all) stay here, and David's issue shows the pictures and links the
-rest, where the text has the line `<!-- files -->`. Whoever has a link (`/reports/...`) can read the file, like the issue itself.
+The files (`.webp`, `.run`, `.json`, `.txt`, at most 8 and 4 million characters in all) stay here. The text has the line `<!-- files -->` where they belong. A published issue shows the picture
+and links the rest: whoever has such a link (`/reports/...`) can read the file, like the issue itself.
 Addresses that somebody just tries out never get to the store, and Netlify's cache answers almost all real ones.
 Build 1405 of the game still sends `comments` instead of `files`; that can go once nobody has it.
 
@@ -77,7 +83,7 @@ The project has to be public in Netlify (Visitor access), or the game can't reac
 ## Working on it
 
 `npm ci`, `npm run check` (types), `npm test`. The rules are in `src/` and know nothing of Netlify; `netlify/functions/` only plugs them in. Netlify
-Blobs (the store "server") holds the players, their passes, today's counts, the codes, how far each report came, the private reports and all reports' files.
+Blobs (the store "server") holds the players, their passes, today's counts, the codes, how far each report came, and the reports with their files and comments.
 
 ## License
 

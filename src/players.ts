@@ -34,9 +34,7 @@ export const UNUSED = 90;
 export const ADMIN = "github-35015896";
 const FORM = /^prpg_[a-z2-7]{32}$/;
 
-export const nameOf = (player: Player): string => player.nickname ?? player.name;
-/** David's reports are public issues. Everybody else's stay here, for him alone (David, Dec 27, 2026). */
-export const isPrivate = (player: Player): boolean => player.id !== ADMIN;
+export const nameOf = (player: Player): string => player.nickname ?? (player.id === ADMIN ? "David" : player.name);
 
 const day = (time: Date): string => time.toISOString().slice(0, 10);
 export const fingerprint = (pass: string): string => createHash("sha256").update(pass).digest("hex");

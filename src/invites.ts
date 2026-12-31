@@ -12,7 +12,7 @@ interface Invite {
   used?: string;
 }
 
-export const A_WEEK = 7 * 24 * 3600;
+const A_WEEK = 7 * 24 * 3600;
 const KIND = "invite";
 
 /** Somebody without an account anywhere: approved from the start, since David made them. */

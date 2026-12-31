@@ -17,11 +17,15 @@
       <select id="by" aria-label="Who sent it"></select>
       <select id="state" aria-label="State">
         <option value="">All states</option>
+        <option value="open" selected>Open</option>
         <option value="new">New</option>
         <option value="approved">Approved</option>
-        <option value="declined">Declined</option>
+        <option value="progress">In progress</option>
+        <option value="fixed">Fixed</option>
         <option value="done">Done</option>
+        <option value="declined">Declined</option>
         <option value="issue">On GitHub</option>
+        <option value="deleted">Deleted</option>
       </select>
     </div>
     <ul id="lines"></ul>
