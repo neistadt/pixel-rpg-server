@@ -193,13 +193,16 @@ function publishForm(report) {
 
 // ------------------------------------------------------------------ players
 
+/** Who waits comes first, who is blocked last. */
+const ORDER = ["waiting", "approved", "blocked"];
+/** The player that stays open when the list is made again. */
+let openPlayer = "";
 const PLACES = { github: "GitHub", google: "Google", invite: "a code" };
 
 async function showPlayers() {
   const got = await ask("/api/admin/players");
   if (!got) return;
-  // Who waits comes first.
-  $("people").replaceChildren(...got.players.sort((a, b) => (b.state === "waiting") - (a.state === "waiting")).map(playerLine));
+  $("people").replaceChildren(...got.players.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state)).map(playerLine));
   if (got.players.length === 0) $("people").append(make("li", "Nobody has signed in from the game yet."));
   $("key").textContent = got.key ? `Claude handles the reports with the key from ${new Date(got.key).toLocaleDateString()}.` : "Claude can't see the reports yet. With a key it can read them, comment, change their state and delete them (you can bring those back for 30 days). It can't publish, erase or see this page.";
   const act = (what) => async () => {
@@ -213,11 +216,17 @@ async function showPlayers() {
 
 const showCode = (name, code) => $("says").replaceChildren(`The code for ${name}, for one phone and a week. In the game: Settings, sign in.`, make("span", code, { className: "code" }));
 
+/** One line for each. What can be done with them opens with a tap. */
 function playerLine(player) {
   const from = PLACES[player.id.split("-")[0]] ?? "";
-  const state = { waiting: "Waiting for you", approved: "Approved", blocked: "Blocked" }[player.state];
+  const state = { waiting: "Waiting", approved: player.admin ? "You" : "Approved", blocked: "Blocked" }[player.state];
   const account = player.account !== player.name ? ` as ${player.account}` : "";
-  const line = make("li", make("div", [player.name, make("small", `${state}${player.tools ? ", has the dev tools" : ""}, with ${from}${account}, first here ${new Date(player.made).toLocaleDateString()}`)]), { className: player.state });
+  const about = `Signed in with ${from}${account}, first here ${new Date(player.made).toLocaleDateString()}${player.tools ? ", has the dev tools" : ""}.`;
+  const line = make("details", [make("summary", [make("span", player.name, { className: "who" }), make("small", state)]), make("p", about)], { open: player.id === openPlayer });
+  line.ontoggle = () => {
+    if (line.open) openPlayer = player.id;
+    else if (openPlayer === player.id) openPlayer = "";
+  };
   const act = (what, name) => async () => {
     const got = await ask("/api/admin/players", { id: player.id, do: what, name: name?.() });
     if (!got) return;
@@ -238,7 +247,7 @@ function playerLine(player) {
   if (player.state !== "waiting") buttons.append(button("Sign out phones", player.name, act("sign out"), { sure: true }));
   if (player.state !== "blocked" && !player.admin) buttons.append(button("Block", player.name, act("block"), { sure: true }));
   line.append(buttons);
-  return line;
+  return make("li", line, { className: player.state });
 }
 
 $("add").onsubmit = async (event) => {
