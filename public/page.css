@@ -13,8 +13,16 @@ li { padding: 1rem 0; border-top: 1px solid #333c57; overflow-wrap: anywhere; }
 li small { display: block; color: #94b0c2; }
 .buttons { display: flex; flex-wrap: wrap; gap: .6rem .75rem; margin-top: .6rem; }
 .buttons button, .buttons select { flex: 1 1 auto; width: auto; margin: 0; padding: 0 .8rem; }
-.blocked > div:first-child { color: #94b0c2; }
-#says { min-height: 1.5rem; color: #ffcd75; }
+#people li { padding: 0; }
+#people details[open] { padding-bottom: 1rem; }
+#people summary { display: flex; align-items: center; gap: .8rem; min-height: 3rem; }
+#people summary::after { content: "›"; color: #94b0c2; }
+#people [open] > summary::after { transform: rotate(90deg); }
+#people p { margin: 0; color: #94b0c2; font-size: .85rem; }
+.who { flex: 1; min-width: 0; }
+.waiting summary small { color: #ffcd75; }
+.blocked .who { color: #94b0c2; }
+#says { min-height: 1.5rem; margin: .5rem 0; color: #ffcd75; }
 [hidden] { display: none !important; }
 h2 { color: #ffcd75; font-size: 1.2rem; margin: 2rem 0 .5rem; }
 input, select, textarea { width: 100%; min-height: 3.2rem; margin-top: .6rem; padding: 0 .8rem; border: 2px solid #333c57; border-radius: .5rem; background: #29304a; color: inherit; font: inherit; }
